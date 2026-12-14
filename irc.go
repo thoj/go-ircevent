@@ -103,7 +103,7 @@ func unescapeTagValue(value string) string {
 	return value
 }
 
-//Parse raw irc messages
+// Parse raw irc messages
 func parseToEvent(msg string) (*Event, error) {
 	msg = strings.TrimSuffix(msg, "\n") //Remove \r\n
 	msg = strings.TrimSuffix(msg, "\r")
@@ -495,6 +495,17 @@ func (irc *Connection) Connect(server string) error {
 
 	err = irc.negotiateCaps()
 	if err != nil {
+		select {
+		case cause := <-irc.Error:
+			err = fmt.Errorf("%w: %v", err, cause)
+		default:
+		}
+		if irc.end != nil {
+			close(irc.end)
+		}
+		irc.socket.Close()
+		irc.Wait()
+		irc.end = nil
 		return err
 	}
 
@@ -520,7 +531,7 @@ func (irc *Connection) negotiateCaps() error {
 		}
 	}()
 
-	saslResChan := make(chan *SASLResult)
+	saslResChan := make(chan *SASLResult, 6)
 	if irc.UseSASL {
 		if !listContains(strings.Join(requestCaps, " "), "sasl") {
 			requestCaps = append(requestCaps, "sasl")
