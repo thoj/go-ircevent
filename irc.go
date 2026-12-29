@@ -131,17 +131,16 @@ func parseToEvent(msg string) (*Event, error) {
 					event.Tags[parts[0]] = unescapeTagValue(parts[1])
 				}
 			}
-			msg = msg[i+1 : len(msg)]
+			msg = strings.TrimLeft(msg[i+1:], " ")
 		} else {
 			return nil, errors.New("Malformed msg from server")
 		}
 	}
 
-	if msg[0] == ':' {
+	if strings.HasPrefix(msg, ":") {
 		if i := strings.Index(msg, " "); i > -1 {
 			event.Source = msg[1:i]
-			msg = msg[i+1 : len(msg)]
-
+			msg = strings.TrimLeft(msg[i+1:], " ")
 		} else {
 			return nil, errors.New("Malformed msg from server")
 		}
@@ -154,7 +153,10 @@ func parseToEvent(msg string) (*Event, error) {
 	}
 
 	split := strings.SplitN(msg, " :", 2)
-	args := strings.Split(split[0], " ")
+	args := strings.FieldsFunc(split[0], func(r rune) bool { return r == ' ' })
+	if len(args) == 0 {
+		return nil, errors.New("Malformed msg from server")
+	}
 	event.Code = strings.ToUpper(args[0])
 	event.Arguments = args[1:]
 	if len(split) > 1 {
