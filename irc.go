@@ -163,30 +163,38 @@ func (irc *Connection) writeLoop() {
 	defer irc.Done()
 	w := irc.Encoding.NewEncoder().Writer(irc.socket)
 	errChan := irc.ErrorChan()
+	write := func(b string) bool {
+		if b == "" || irc.socket == nil {
+			return false
+		}
+
+		if irc.Debug {
+			irc.Log.Printf("--> %s\n", strings.TrimSpace(b))
+		}
+
+		irc.socket.SetWriteDeadline(time.Now().Add(irc.Timeout))
+		_, err := w.Write([]byte(b))
+		irc.socket.SetWriteDeadline(time.Time{})
+		if err != nil {
+			errChan <- err
+			return false
+		}
+		return true
+	}
+
 	for {
 		select {
 		case <-irc.end:
+			// Only drain messages already queued. Disconnect waits for
+			// this loop to finish before it closes pwrite.
+			for n := len(irc.pwrite); n > 0; n-- {
+				if !write(<-irc.pwrite) {
+					return
+				}
+			}
 			return
-		case b, ok := <-irc.pwrite:
-			if !ok || b == "" || irc.socket == nil {
-				return
-			}
-
-			if irc.Debug {
-				irc.Log.Printf("--> %s\n", strings.TrimSpace(b))
-			}
-
-			// Set a write deadline based on the time out
-			irc.socket.SetWriteDeadline(time.Now().Add(irc.Timeout))
-
-			_, err := w.Write([]byte(b))
-
-			// Past blocking write, bin timeout
-			var zero time.Time
-			irc.socket.SetWriteDeadline(zero)
-
-			if err != nil {
-				errChan <- err
+		case b := <-irc.pwrite:
+			if !write(b) {
 				return
 			}
 		}
