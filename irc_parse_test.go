@@ -60,3 +60,24 @@ func TestParseTagEscapesOnce(t *testing.T) {
 		}
 	}
 }
+
+func TestParseRepeatedSpaces(t *testing.T) {
+	event, err := parseToEvent("@id=1  :nick!~user@host  PRIVMSG  #channel  :message  text")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if event.Nick != "nick" || event.Code != "PRIVMSG" {
+		t.Fatalf("got nick %q and code %q", event.Nick, event.Code)
+	}
+	if len(event.Arguments) != 2 || event.Arguments[0] != "#channel" || event.Arguments[1] != "message  text" {
+		t.Fatalf("got arguments %q", event.Arguments)
+	}
+}
+
+func TestParseMissingCommand(t *testing.T) {
+	for _, msg := range []string{"@id=1   ", ":server  "} {
+		if _, err := parseToEvent(msg); err == nil {
+			t.Errorf("expected an error for %q", msg)
+		}
+	}
+}
