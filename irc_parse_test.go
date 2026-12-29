@@ -44,3 +44,19 @@ func TestParseTags(t *testing.T) {
 		t.Fatal("Parsing tag failed")
 	}
 }
+
+func TestParseTagEscapesOnce(t *testing.T) {
+	for _, tc := range []struct{ encoded, want string }{
+		{`C:\\src\\new`, `C:\src\new`},
+		{`\\:\\s\\r\\n`, `\:\s\r\n`},
+		{`\\\s\:\r\n`, "\\ ;\r\n"},
+	} {
+		event, err := parseToEvent("@path=" + tc.encoded + " :nick!~user@host PRIVMSG #channel :message text")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := event.Tags["path"]; got != tc.want {
+			t.Errorf("tag %q decoded to %q, want %q", tc.encoded, got, tc.want)
+		}
+	}
+}

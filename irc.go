@@ -92,15 +92,21 @@ func (irc *Connection) readLoop() {
 	}
 }
 
-// Unescape tag values as defined in the IRCv3.2 message tags spec
-// http://ircv3.net/specs/core/message-tags-3.2.html
+// Decode each escape once so that a decoded backslash stays literal.
+// https://ircv3.net/specs/extensions/message-tags#escaping-values
+var tagValueEscapes = strings.NewReplacer(
+	`\\`, `\`,
+	`\:`, ";",
+	`\s`, " ",
+	`\r`, "\r",
+	`\n`, "\n",
+)
+
 func unescapeTagValue(value string) string {
-	value = strings.Replace(value, "\\:", ";", -1)
-	value = strings.Replace(value, "\\s", " ", -1)
-	value = strings.Replace(value, "\\\\", "\\", -1)
-	value = strings.Replace(value, "\\r", "\r", -1)
-	value = strings.Replace(value, "\\n", "\n", -1)
-	return value
+	if strings.IndexByte(value, '\\') < 0 {
+		return value
+	}
+	return tagValueEscapes.Replace(value)
 }
 
 // Parse raw irc messages
