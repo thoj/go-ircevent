@@ -1,6 +1,7 @@
 package irc
 
 import (
+	"io"
 	"io/ioutil"
 	"net"
 	"strings"
@@ -38,5 +39,59 @@ func TestDisconnectDrainsBufferedMessages(t *testing.T) {
 	}
 	if want := strings.Repeat(message+"\r\n", cap(irc.pwrite)); string(got) != want {
 		t.Fatalf("got %q, want %q", got, want)
+	}
+}
+
+func TestReconnectClosesPreviousConnection(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+
+	oldSocket, err := net.Dial("tcp", listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer oldSocket.Close()
+	oldServerSocket, err := listener.Accept()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer oldServerSocket.Close()
+
+	client := IRC("nick", "user")
+	client.Timeout = time.Second
+	client.PingFreq = time.Second
+	client.Server = listener.Addr().String()
+	client.socket = oldSocket
+
+	serverResult := make(chan error, 1)
+	go func() {
+		if _, err := io.Copy(io.Discard, oldServerSocket); err != nil {
+			serverResult <- err
+			return
+		}
+		conn, err := listener.Accept()
+		if err != nil {
+			serverResult <- err
+			return
+		}
+		conn.Close()
+		serverResult <- nil
+	}()
+
+	if err := client.Reconnect(); err != nil {
+		t.Fatal(err)
+	}
+	defer client.Disconnect()
+
+	select {
+	case err := <-serverResult:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("previous connection remained open after reconnect")
 	}
 }

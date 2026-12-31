@@ -433,6 +433,9 @@ func (irc *Connection) Disconnect() {
 
 // Reconnect to a server using the current connection.
 func (irc *Connection) Reconnect() error {
+	if irc.socket != nil {
+		irc.socket.Close()
+	}
 	irc.end = make(chan struct{})
 	return irc.Connect(irc.Server)
 }
