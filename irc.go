@@ -201,7 +201,15 @@ func (irc *Connection) writeLoop() {
 			return
 		case b := <-irc.pwrite:
 			if !write(b) {
-				return
+				// Drain remaining/in-flight writes until irc.end is closed so
+				// callbacks calling SendRaw cannot deadlock readLoop/Wait.
+				for {
+					select {
+					case <-irc.end:
+						return
+					case <-irc.pwrite:
+					}
+				}
 			}
 		}
 	}
@@ -284,22 +292,39 @@ func (irc *Connection) Quit() {
 	irc.Unlock()
 }
 
+func (irc *Connection) enqueueWrite(msg string) {
+	end := irc.end
+	if end != nil {
+		select {
+		case <-end:
+			return
+		default:
+		}
+		select {
+		case irc.pwrite <- msg:
+		case <-end:
+		}
+		return
+	}
+	irc.pwrite <- msg
+}
+
 // Use the connection to join a given channel.
 // RFC 1459 details: https://tools.ietf.org/html/rfc1459#section-4.2.1
 func (irc *Connection) Join(channel string) {
-	irc.pwrite <- fmt.Sprintf("JOIN %s\r\n", channel)
+	irc.enqueueWrite(fmt.Sprintf("JOIN %s\r\n", channel))
 }
 
 // Leave a given channel.
 // RFC 1459 details: https://tools.ietf.org/html/rfc1459#section-4.2.2
 func (irc *Connection) Part(channel string) {
-	irc.pwrite <- fmt.Sprintf("PART %s\r\n", channel)
+	irc.enqueueWrite(fmt.Sprintf("PART %s\r\n", channel))
 }
 
 // Send a notification to a nickname. This is similar to Privmsg but must not receive replies.
 // RFC 1459 details: https://tools.ietf.org/html/rfc1459#section-4.4.2
 func (irc *Connection) Notice(target, message string) {
-	irc.pwrite <- fmt.Sprintf("NOTICE %s :%s\r\n", target, message)
+	irc.enqueueWrite(fmt.Sprintf("NOTICE %s :%s\r\n", target, message))
 }
 
 // Send a formated notification to a nickname.
@@ -311,7 +336,7 @@ func (irc *Connection) Noticef(target, format string, a ...interface{}) {
 // Send (action) message to a target (channel or nickname).
 // No clear RFC on this one...
 func (irc *Connection) Action(target, message string) {
-	irc.pwrite <- fmt.Sprintf("PRIVMSG %s :\001ACTION %s\001\r\n", target, message)
+	irc.enqueueWrite(fmt.Sprintf("PRIVMSG %s :\001ACTION %s\001\r\n", target, message))
 }
 
 // Send formatted (action) message to a target (channel or nickname).
@@ -322,7 +347,7 @@ func (irc *Connection) Actionf(target, format string, a ...interface{}) {
 // Send (private) message to a target (channel or nickname).
 // RFC 1459 details: https://tools.ietf.org/html/rfc1459#section-4.4.1
 func (irc *Connection) Privmsg(target, message string) {
-	irc.pwrite <- fmt.Sprintf("PRIVMSG %s :%s\r\n", target, message)
+	irc.enqueueWrite(fmt.Sprintf("PRIVMSG %s :%s\r\n", target, message))
 }
 
 // Send formated string to specified target (channel or nickname).
@@ -338,7 +363,7 @@ func (irc *Connection) Kick(user, channel, msg string) {
 		cmd.WriteString(fmt.Sprintf(" :%s", msg))
 	}
 	cmd.WriteString("\r\n")
-	irc.pwrite <- cmd.String()
+	irc.enqueueWrite(cmd.String())
 }
 
 // Kick all <users> from <channel> with <msg>. For no message, pass
@@ -350,12 +375,12 @@ func (irc *Connection) MultiKick(users []string, channel string, msg string) {
 		cmd.WriteString(fmt.Sprintf(" :%s", msg))
 	}
 	cmd.WriteString("\r\n")
-	irc.pwrite <- cmd.String()
+	irc.enqueueWrite(cmd.String())
 }
 
 // Send raw string.
 func (irc *Connection) SendRaw(message string) {
-	irc.pwrite <- message + "\r\n"
+	irc.enqueueWrite(message + "\r\n")
 }
 
 // Send raw formated string.
