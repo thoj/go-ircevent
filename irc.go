@@ -268,13 +268,24 @@ func (irc *Connection) Loop() {
 	}
 }
 
+// lineBreaks replaces the characters that end or break an IRC line.
+var lineBreaks = strings.NewReplacer("\r\n", " ", "\r", " ", "\n", " ", "\x00", " ")
+
+// sanitize makes s safe to put inside a single IRC line. A CR or LF in a
+// message would otherwise end the line early, and the rest would be sent as
+// a separate command (RFC 1459, section 2.3: messages must not contain CR,
+// LF or NUL).
+func sanitize(s string) string {
+	return lineBreaks.Replace(s)
+}
+
 // Quit the current connection and disconnect from the server
 // RFC 1459 details: https://tools.ietf.org/html/rfc1459#section-4.1.6
 func (irc *Connection) Quit() {
 	quit := "QUIT"
 
 	if irc.QuitMessage != "" {
-		quit = fmt.Sprintf("QUIT :%s", irc.QuitMessage)
+		quit = fmt.Sprintf("QUIT :%s", sanitize(irc.QuitMessage))
 	}
 
 	irc.SendRaw(quit)
@@ -287,19 +298,19 @@ func (irc *Connection) Quit() {
 // Use the connection to join a given channel.
 // RFC 1459 details: https://tools.ietf.org/html/rfc1459#section-4.2.1
 func (irc *Connection) Join(channel string) {
-	irc.pwrite <- fmt.Sprintf("JOIN %s\r\n", channel)
+	irc.pwrite <- fmt.Sprintf("JOIN %s\r\n", sanitize(channel))
 }
 
 // Leave a given channel.
 // RFC 1459 details: https://tools.ietf.org/html/rfc1459#section-4.2.2
 func (irc *Connection) Part(channel string) {
-	irc.pwrite <- fmt.Sprintf("PART %s\r\n", channel)
+	irc.pwrite <- fmt.Sprintf("PART %s\r\n", sanitize(channel))
 }
 
 // Send a notification to a nickname. This is similar to Privmsg but must not receive replies.
 // RFC 1459 details: https://tools.ietf.org/html/rfc1459#section-4.4.2
 func (irc *Connection) Notice(target, message string) {
-	irc.pwrite <- fmt.Sprintf("NOTICE %s :%s\r\n", target, message)
+	irc.pwrite <- fmt.Sprintf("NOTICE %s :%s\r\n", sanitize(target), sanitize(message))
 }
 
 // Send a formated notification to a nickname.
@@ -311,7 +322,7 @@ func (irc *Connection) Noticef(target, format string, a ...interface{}) {
 // Send (action) message to a target (channel or nickname).
 // No clear RFC on this one...
 func (irc *Connection) Action(target, message string) {
-	irc.pwrite <- fmt.Sprintf("PRIVMSG %s :\001ACTION %s\001\r\n", target, message)
+	irc.pwrite <- fmt.Sprintf("PRIVMSG %s :\001ACTION %s\001\r\n", sanitize(target), sanitize(message))
 }
 
 // Send formatted (action) message to a target (channel or nickname).
@@ -322,7 +333,7 @@ func (irc *Connection) Actionf(target, format string, a ...interface{}) {
 // Send (private) message to a target (channel or nickname).
 // RFC 1459 details: https://tools.ietf.org/html/rfc1459#section-4.4.1
 func (irc *Connection) Privmsg(target, message string) {
-	irc.pwrite <- fmt.Sprintf("PRIVMSG %s :%s\r\n", target, message)
+	irc.pwrite <- fmt.Sprintf("PRIVMSG %s :%s\r\n", sanitize(target), sanitize(message))
 }
 
 // Send formated string to specified target (channel or nickname).
@@ -333,9 +344,9 @@ func (irc *Connection) Privmsgf(target, format string, a ...interface{}) {
 // Kick <user> from <channel> with <msg>. For no message, pass empty string ("")
 func (irc *Connection) Kick(user, channel, msg string) {
 	var cmd bytes.Buffer
-	cmd.WriteString(fmt.Sprintf("KICK %s %s", channel, user))
+	cmd.WriteString(fmt.Sprintf("KICK %s %s", sanitize(channel), sanitize(user)))
 	if msg != "" {
-		cmd.WriteString(fmt.Sprintf(" :%s", msg))
+		cmd.WriteString(fmt.Sprintf(" :%s", sanitize(msg)))
 	}
 	cmd.WriteString("\r\n")
 	irc.pwrite <- cmd.String()
@@ -345,15 +356,16 @@ func (irc *Connection) Kick(user, channel, msg string) {
 // empty string ("")
 func (irc *Connection) MultiKick(users []string, channel string, msg string) {
 	var cmd bytes.Buffer
-	cmd.WriteString(fmt.Sprintf("KICK %s %s", channel, strings.Join(users, ",")))
+	cmd.WriteString(fmt.Sprintf("KICK %s %s", sanitize(channel), sanitize(strings.Join(users, ","))))
 	if msg != "" {
-		cmd.WriteString(fmt.Sprintf(" :%s", msg))
+		cmd.WriteString(fmt.Sprintf(" :%s", sanitize(msg)))
 	}
 	cmd.WriteString("\r\n")
 	irc.pwrite <- cmd.String()
 }
 
-// Send raw string.
+// Send raw string. The string is sent as it is, so it must not contain CR or
+// LF unless it is meant to hold several commands.
 func (irc *Connection) SendRaw(message string) {
 	irc.pwrite <- message + "\r\n"
 }
@@ -366,8 +378,8 @@ func (irc *Connection) SendRawf(format string, a ...interface{}) {
 // Set (new) nickname.
 // RFC 1459 details: https://tools.ietf.org/html/rfc1459#section-4.1.2
 func (irc *Connection) Nick(n string) {
-	irc.nick = n
-	irc.SendRawf("NICK %s", n)
+	irc.nick = sanitize(n)
+	irc.SendRawf("NICK %s", irc.nick)
 }
 
 // Determine nick currently used with the connection.
@@ -378,13 +390,13 @@ func (irc *Connection) GetNick() string {
 // Query information about a particular nickname.
 // RFC 1459: https://tools.ietf.org/html/rfc1459#section-4.5.2
 func (irc *Connection) Whois(nick string) {
-	irc.SendRawf("WHOIS %s", nick)
+	irc.SendRawf("WHOIS %s", sanitize(nick))
 }
 
 // Query information about a given nickname in the server.
 // RFC 1459 details: https://tools.ietf.org/html/rfc1459#section-4.5.1
 func (irc *Connection) Who(nick string) {
-	irc.SendRawf("WHO %s", nick)
+	irc.SendRawf("WHO %s", sanitize(nick))
 }
 
 // Set different modes for a target (channel or nickname).
@@ -392,10 +404,10 @@ func (irc *Connection) Who(nick string) {
 func (irc *Connection) Mode(target string, modestring ...string) {
 	if len(modestring) > 0 {
 		mode := strings.Join(modestring, " ")
-		irc.SendRawf("MODE %s %s", target, mode)
+		irc.SendRawf("MODE %s %s", sanitize(target), sanitize(mode))
 		return
 	}
-	irc.SendRawf("MODE %s", target)
+	irc.SendRawf("MODE %s", sanitize(target))
 }
 
 func (irc *Connection) ErrorChan() chan error {

@@ -4,6 +4,7 @@ import (
 	"crypto/tls"
 	"math/rand"
 	"sort"
+	"strings"
 	"testing"
 	"time"
 )
@@ -357,4 +358,49 @@ func compareResults(received []int, desired ...int) bool {
 		}
 	}
 	return true
+}
+
+func TestCommandsDoNotSendLineBreaks(t *testing.T) {
+	irc := IRC("nick", "user")
+	irc.pwrite = make(chan string, 20)
+	irc.QuitMessage = "bye\r\nPRIVMSG #c :quit"
+
+	const evil = "x\r\nKICK #c victim :y\nz\rw\x00v"
+	irc.Join(evil)
+	irc.Part(evil)
+	irc.Notice(evil, evil)
+	irc.Noticef("#c", "%s", evil)
+	irc.Action(evil, evil)
+	irc.Actionf("#c", "%s", evil)
+	irc.Privmsg(evil, evil)
+	irc.Privmsgf("#c", "%s", evil)
+	irc.Kick(evil, evil, evil)
+	irc.MultiKick([]string{"a", evil}, evil, evil)
+	irc.Nick(evil)
+	irc.Whois(evil)
+	irc.Who(evil)
+	irc.Mode(evil)
+	irc.Mode(evil, evil)
+	irc.Quit()
+
+	if got, want := len(irc.pwrite), 16; got != want {
+		t.Fatalf("got %d commands, want %d", got, want)
+	}
+	for len(irc.pwrite) > 0 {
+		line := <-irc.pwrite
+		body := strings.TrimSuffix(line, "\r\n")
+		if body == line || strings.ContainsAny(body, "\r\n\x00") {
+			t.Errorf("command is not a single line: %q", line)
+		}
+	}
+
+	// The nick is sent again when the connection is (re)opened.
+	if strings.ContainsAny(irc.nick, "\r\n\x00") {
+		t.Errorf("stored nick is not a single line: %q", irc.nick)
+	}
+
+	irc.Privmsg("#c", "a\r\nb")
+	if got, want := <-irc.pwrite, "PRIVMSG #c :a b\r\n"; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
 }
